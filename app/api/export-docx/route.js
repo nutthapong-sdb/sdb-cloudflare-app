@@ -86,6 +86,11 @@ async function sanitizeDocxFonts(bufferOrPath, margins = null) {
             const fontAttrRegex = /(w:(?:ascii|hAnsi|eastAsia|cs)=["'])([^"']+)(["'])/gi;
             const themeFontAttrRegex = /(w:(?:asciiTheme|hAnsiTheme|cstheme)=["'])([^"']+)(["'])/gi;
             xml = xml.replace(/<w:rFonts\b[^>]*\/>/gi, (rFontsTag) => {
+                // Bullet glyphs (lvlText U+F0B7 etc.) only exist in symbol fonts (Symbol, Wingdings,
+                // Courier New "o"). Forcing TH SarabunPSK onto them renders a square box in Word.
+                if (/w:(?:ascii|hAnsi|eastAsia|cs)=["'](?:Symbol|Wingdings[^"']*|Webdings|Courier New)["']/i.test(rFontsTag)) {
+                    return rFontsTag;
+                }
                 let newTag = rFontsTag.replace(fontAttrRegex, (match, prefix, val, suffix) => {
                     let newVal = 'TH SarabunPSK';
                     if (newVal !== val) modified = true;
