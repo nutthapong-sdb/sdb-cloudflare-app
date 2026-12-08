@@ -94,7 +94,8 @@ export async function POST(request) {
             exportThaiDigits,
             userSession,
             imageWidths,
-            pageMargins
+            pageMargins,
+            tableSettings
         } = body;
 
         if (!accountId || !zoneId || !subdomains || !startDate || !endDate || !userSession) {
@@ -116,7 +117,8 @@ export async function POST(request) {
             exportSeparated || false,
             exportThaiDigits || false,
             imageWidths ? (typeof imageWidths === 'string' ? imageWidths : JSON.stringify(imageWidths)) : null,
-            pageMargins ? (typeof pageMargins === 'string' ? pageMargins : JSON.stringify(pageMargins)) : null
+            pageMargins ? (typeof pageMargins === 'string' ? pageMargins : JSON.stringify(pageMargins)) : null,
+            tableSettings ? (typeof tableSettings === 'string' ? tableSettings : JSON.stringify(tableSettings)) : null
         );
 
         // Get baseUrl from request

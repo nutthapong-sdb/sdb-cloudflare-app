@@ -741,6 +741,22 @@ export async function POST(request) {
                 modifiedHtml = fontOverrideStyle + modifiedHtml;
             }
 
+            // Tables with an explicit absolute width in their style (cm/mm/in/pt/px, e.g. the GDCC "custom table width"
+            // setting, or an editor that rewrote the width): LibreOffice ignores absolute CSS widths on <table> but honours
+            // the width attribute in pixels, so mirror it there and mark the table as fixed so it is not forced to 100%.
+            modifiedHtml = modifiedHtml.replace(/<table\b([^>]*)>/gi, (tag, attrs) => {
+                const styleMatch = attrs.match(/\bstyle=["']([^"']*)["']/i);
+                if (!styleMatch) return tag;
+                const wMatch = styleMatch[1].match(/(?:^|;)\s*width\s*:\s*([\d.]+)\s*(cm|mm|in|pt|px)\b/i);
+                if (!wMatch) return tag;
+                const n = parseFloat(wMatch[1]);
+                const pxPer = { cm: 96 / 2.54, mm: 96 / 25.4, in: 96, pt: 96 / 72, px: 1 }[wMatch[2].toLowerCase()];
+                const px = Math.round(n * pxPer);
+                if (!(px > 0)) return tag;
+                const cleaned = attrs.replace(/\swidth=["']?[^"'\s>]*["']?/gi, '').replace(/\sdata-fixed-width(?:=["'][^"']*["'])?/gi, '');
+                return `<table width="${px}" data-fixed-width="1"${cleaned}>`;
+            });
+
             // Ensure all <table> tags have width="100%"
             // Exception: tables carrying data-fixed-width (GDCC "custom table width" in cm, already converted to
             // a pixel width attribute) keep their size; LibreOffice honours the width attribute over the CSS rule.

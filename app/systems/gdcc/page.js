@@ -4697,7 +4697,8 @@ export default function GDCCPage() {
                         exportThaiDigits: exportThaiDigits,
                         userSession: currentUser,
                         imageWidths: typeof window !== 'undefined' ? localStorage.getItem('gdcc:cropped-image-widths') : null,
-                        pageMargins: typeof window !== 'undefined' ? localStorage.getItem('gdcc:page-margins') : null
+                        pageMargins: typeof window !== 'undefined' ? localStorage.getItem('gdcc:page-margins') : null,
+                        tableSettings: typeof window !== 'undefined' ? JSON.stringify({ widths: localStorage.getItem('gdcc:table-column-widths'), layout: localStorage.getItem('gdcc:table-layout') }) : null
                     })
                 });
 
