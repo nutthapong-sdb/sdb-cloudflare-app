@@ -80,7 +80,10 @@ export const TABLE_CONFIGS = [
 ];
 
 export const PAGE_WIDTH_CM = 21; // A4 (matches @page Section1 size in the exported report)
-export const DEFAULT_TABLE_LAYOUT = { fullWidth: true, totalCm: '' };
+export const MAX_ROW_PADDING_PT = 30;
+export const LEGACY_PADDING_PT = { top: 4.5, bottom: 18.65 }; // what rows get today when nothing is set
+export const emptyPad = () => ({ head: { top: '', bottom: '' }, body: { top: '', bottom: '' } });
+export const DEFAULT_TABLE_LAYOUT = { fullWidth: true, totalCm: '', pad: emptyPad() };
 
 // Layout is stored per table: { '@TOP_URLS_LIST': { fullWidth, totalCm }, ... }.
 // Older saves were a single { fullWidth, totalCm } for all tables: apply that to every table.
@@ -88,7 +91,11 @@ export const normalizeTableLayouts = (stored) => {
     const out = {};
     const legacy = stored && typeof stored === 'object' && 'fullWidth' in stored ? stored : null;
     for (const key of Object.keys(DEFAULT_TABLE_COLUMN_WIDTHS)) {
-        out[key] = { ...DEFAULT_TABLE_LAYOUT, ...(legacy || (stored && stored[key]) || {}) };
+        const src = legacy || (stored && stored[key]) || {};
+        out[key] = { ...DEFAULT_TABLE_LAYOUT, ...src, pad: {
+            head: { ...emptyPad().head, ...(src.pad && src.pad.head) },
+            body: { ...emptyPad().body, ...(src.pad && src.pad.body) },
+        } };
     }
     return out;
 };
@@ -123,6 +130,27 @@ export const resolveTableWidthCss = (tableKey, layoutKey = 'gdcc:table-layout', 
     return `${Math.min(cm, getMaxTableWidthCm(marginsKey))}cm`;
 };
 
+// Row padding (pt) for one table: { head:{top,bottom}, body:{top,bottom} } with null = untouched; null if nothing is set.
+export const resolveTablePadding = (tableKey, layoutKey = 'gdcc:table-layout') => {
+    if (typeof window === 'undefined') return null;
+    try {
+        const stored = localStorage.getItem(layoutKey);
+        if (!stored) return null;
+        const pad = normalizeTableLayouts(JSON.parse(stored))[tableKey]?.pad;
+        if (!pad) return null;
+        const num = (v) => {
+            const n = parseFloat(v);
+            return isNaN(n) || n < 0 ? null : Math.min(n, MAX_ROW_PADDING_PT);
+        };
+        const out = {
+            head: { top: num(pad.head.top), bottom: num(pad.head.bottom) },
+            body: { top: num(pad.body.top), bottom: num(pad.body.bottom) },
+        };
+        const any = [out.head.top, out.head.bottom, out.body.top, out.body.bottom].some(v => v !== null);
+        return any ? out : null;
+    } catch (e) { return null; }
+};
+
 export default function TableSettingsModal({ isOpen, onClose, theme, storageKey = 'gdcc:table-column-widths', layoutKey = 'gdcc:table-layout', marginsKey = 'gdcc:page-margins' }) {
     const [widths, setWidths] = useState(DEFAULT_TABLE_COLUMN_WIDTHS);
     const [layouts, setLayouts] = useState(() => normalizeTableLayouts(null));
@@ -155,6 +183,14 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
                 [colId]: isNaN(intVal) ? '' : intVal
             }
         }));
+    };
+
+    const updatePad = (tableKey, grp, side, value) => {
+        setLayouts(prev => {
+            const cur = prev[tableKey] || DEFAULT_TABLE_LAYOUT;
+            const pad = cur.pad || emptyPad();
+            return { ...prev, [tableKey]: { ...cur, pad: { ...pad, [grp]: { ...pad[grp], [side]: value } } } };
+        });
     };
 
     const updateLayout = (tableKey, patch) => {
@@ -201,7 +237,25 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
         for (const config of TABLE_CONFIGS) {
             const l = layouts[config.key] || DEFAULT_TABLE_LAYOUT;
             const fullWidth = l.fullWidth !== false;
-            finalLayouts[config.key] = { fullWidth, totalCm: '' };
+            finalLayouts[config.key] = { fullWidth, totalCm: '', pad: emptyPad() };
+            for (const grp of ['head', 'body']) {
+                for (const side of ['top', 'bottom']) {
+                    const raw = l.pad?.[grp]?.[side];
+                    if (raw === '' || raw === undefined || raw === null) continue;
+                    const n = parseFloat(raw);
+                    if (isNaN(n) || n < 0 || n > MAX_ROW_PADDING_PT) {
+                        Swal.fire({
+                            title: 'ระยะห่างแถวไม่ถูกต้อง',
+                            text: `${config.key} (${grp === 'head' ? 'แถวหัวข้อ' : 'แถวรายการ'} ${side === 'top' ? 'บน' : 'ล่าง'}): ใส่ตัวเลข 0 - ${MAX_ROW_PADDING_PT} pt หรือเว้นว่างเพื่อใช้ค่าเดิม`,
+                            icon: 'error',
+                            background: '#111827',
+                            color: '#fff'
+                        });
+                        return;
+                    }
+                    finalLayouts[config.key].pad[grp][side] = n;
+                }
+            }
             if (fullWidth) continue;
             const cm = parseFloat(l.totalCm);
             if (isNaN(cm) || cm <= 0) {
@@ -348,6 +402,38 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
                                         >
                                             <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${tLayout.fullWidth !== false ? 'translate-x-6' : 'translate-x-1'}`} />
                                         </button>
+                                    </div>
+                                </div>
+
+                                {/* Row padding (top / bottom) : header row and body rows are independent */}
+                                <div className="bg-gray-950/60 p-2.5 rounded-lg border border-gray-800/80 space-y-2">
+                                    <div>
+                                        <div className="text-xs font-medium text-gray-200">ระยะห่างบน-ล่างของแถว (padding, หน่วย pt)</div>
+                                        <div className="text-[11px] text-gray-500">เว้นว่าง = ค่าเดิม (บน {LEGACY_PADDING_PT.top} / ล่าง {LEGACY_PADDING_PT.bottom}) · ต่ำสุด 0 สูงสุด {MAX_ROW_PADDING_PT} · แถวจะไม่เตี้ยกว่าตัวหนังสือ (Word ขยายแถวตามตัวอักษรเสมอ)</div>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        {[['head', 'แถวหัวข้อ'], ['body', 'แถวรายการข้อความ']].map(([grp, label]) => (
+                                            <div key={grp} className="flex items-center gap-2">
+                                                <span className="text-[11px] text-gray-300 w-28 shrink-0">{label}</span>
+                                                {[['top', 'บน'], ['bottom', 'ล่าง']].map(([side, sideLabel]) => (
+                                                    <div key={side} className="relative flex items-center w-24">
+                                                        <span className="absolute left-2 text-[10px] text-gray-500">{sideLabel}</span>
+                                                        <input
+                                                            type="number"
+                                                            data-pad={`${grp}-${side}`}
+                                                            value={tLayout.pad?.[grp]?.[side] ?? ''}
+                                                            onChange={(e) => updatePad(table.key, grp, side, e.target.value === '' ? '' : e.target.value)}
+                                                            className="w-full bg-gray-900 border border-gray-700 rounded pl-7 pr-6 py-1 text-xs text-white focus:outline-none focus:border-blue-500"
+                                                            placeholder={String(LEGACY_PADDING_PT[side])}
+                                                            min="0"
+                                                            max={MAX_ROW_PADDING_PT}
+                                                            step="0.5"
+                                                        />
+                                                        <span className="absolute right-2 text-[10px] text-gray-500">pt</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ))}
                                     </div>
                                 </div>
 

@@ -13,6 +13,91 @@ import JSZip from 'jszip';
 const execAsync = promisify(exec);
 const convertAsync = promisify(libreoffice.convert);
 
+
+/**
+ * GDCC per-table row padding (header row / body rows, top & bottom, in pt).
+ * LibreOffice's HTML import ignores per-row padding, so the generator tags a table with an id
+ * "gdcctbl_h<top>_<bottom>_b<top>_<bottom>" (tenths of a point, "x" = leave as is). LibreOffice turns that id
+ * into a bookmark right before the table; here we find it and rewrite the table's cell margins (w:tcMar) and
+ * paragraph spacing. Word rows always grow to fit their text, so the row can never be shorter than the font.
+ */
+const LEGACY_PAD_TOP_PT = 4.5;      // table cell margin LibreOffice emits for the generator's 6px padding
+const LEGACY_PAD_BOTTOM_PT = 18.65; // 4.5pt margin + 283 twips (0.5cm) paragraph "space after" LibreOffice adds
+function applyTableRowPadding(xml) {
+    const markerRe = /<w:bookmarkStart\b[^>]*w:name="gdcctbl_([^"]+)"[^>]*\/>/;
+    for (let guard = 0; guard < 500; guard++) {
+        const m = markerRe.exec(xml);
+        if (!m) break;
+        const name = 'gdcctbl_' + m[1];
+        const cfgMatch = /^h([\dx]+)_([\dx]+)_b([\dx]+)_([\dx]+)$/.exec(m[1]);
+        const markerPos = m.index;
+
+        // Remove every bookmark carrying this name (LibreOffice emits it twice) and its end markers.
+        const ids = [];
+        const startRe = new RegExp('<w:bookmarkStart\\b[^>]*w:id="(\\d+)"[^>]*w:name="' + name + '"[^>]*/>|<w:bookmarkStart\\b[^>]*w:name="' + name + '"[^>]*w:id="(\\d+)"[^>]*/>', 'g');
+        let sm;
+        while ((sm = startRe.exec(xml)) !== null) ids.push(sm[1] || sm[2]);
+        xml = xml.replace(startRe, '');
+        for (const id of ids) xml = xml.replace(new RegExp('<w:bookmarkEnd\\b[^>]*w:id="' + id + '"[^>]*/>', 'g'), '');
+
+        // Drop the marker's own (now empty) paragraph so the table does not gain a stray line.
+        const pStart = Math.max(xml.lastIndexOf('<w:p>', markerPos), xml.lastIndexOf('<w:p ', markerPos));
+        const pEnd = xml.indexOf('</w:p>', Math.max(0, markerPos - 1));
+        if (pStart >= 0 && pEnd > pStart && pEnd - pStart < 2500) {
+            const para = xml.slice(pStart, pEnd + 6);
+            if (!/<w:t[\s>]|<w:drawing|<w:br\b|<w:tab\b|<w:pict|<w:tbl>/.test(para) && para.indexOf('<w:p', 5) === -1) {
+                xml = xml.slice(0, pStart) + xml.slice(pEnd + 6);
+            }
+        }
+
+        if (!cfgMatch) continue;
+        const toPt = (v) => (v === 'x' ? null : parseInt(v, 10) / 10);
+        const cfg = {
+            head: { top: toPt(cfgMatch[1]), bottom: toPt(cfgMatch[2]) },
+            body: { top: toPt(cfgMatch[3]), bottom: toPt(cfgMatch[4]) },
+        };
+
+        // Locate the table that follows the marker (depth-aware).
+        const tblStart = xml.indexOf('<w:tbl>', Math.max(0, markerPos - 3000));
+        if (tblStart < 0) continue;
+        let depth = 0, i = tblStart, tblEnd = -1;
+        const tagRe = /<w:tbl>|<\/w:tbl>/g;
+        tagRe.lastIndex = tblStart;
+        let tm;
+        while ((tm = tagRe.exec(xml)) !== null) {
+            depth += tm[0] === '<w:tbl>' ? 1 : -1;
+            if (depth === 0) { tblEnd = tm.index + tm[0].length; break; }
+        }
+        if (tblEnd < 0) continue;
+
+        let tbl = xml.slice(tblStart, tblEnd);
+        let rowIdx = 0;
+        tbl = tbl.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/g, (row) => {
+            const g = rowIdx++ === 0 ? cfg.head : cfg.body;
+            if (g.top === null && g.bottom === null) return row;
+            const topTw = Math.round((g.top === null ? LEGACY_PAD_TOP_PT : g.top) * 20);
+            const botTw = Math.round((g.bottom === null ? LEGACY_PAD_BOTTOM_PT : g.bottom) * 20);
+            const tcMar = `<w:tcMar><w:top w:w="${topTw}" w:type="dxa"/><w:bottom w:w="${botTw}" w:type="dxa"/></w:tcMar>`;
+            row = row.replace(/<w:tcPr>([\s\S]*?)<\/w:tcPr>/g, (all, inner) => {
+                inner = inner.replace(/<w:tcMar>[\s\S]*?<\/w:tcMar>/g, '');
+                const vIdx = inner.search(/<w:(?:textDirection|tcFitText|vAlign|hideMark)\b/);
+                inner = vIdx >= 0 ? inner.slice(0, vIdx) + tcMar + inner.slice(vIdx) : inner + tcMar;
+                return `<w:tcPr>${inner}</w:tcPr>`;
+            });
+            // Space is now fully controlled by the cell margins: remove paragraph space before/after in this row.
+            row = row.replace(/<w:spacing\b([^>]*?)\/>/g, (all, attrs) => {
+                let a = attrs;
+                a = /w:before=/.test(a) ? a.replace(/w:before="[^"]*"/, 'w:before="0"') : a + ' w:before="0"';
+                a = /w:after=/.test(a) ? a.replace(/w:after="[^"]*"/, 'w:after="0"') : a + ' w:after="0"';
+                return `<w:spacing${a}/>`;
+            });
+            return row;
+        });
+        xml = xml.slice(0, tblStart) + tbl + xml.slice(tblEnd);
+    }
+    return xml;
+}
+
 /**
  * Sanitizes all font references and XML compatibility inside the generated OpenXML (.docx) archive.
  * 1. Deduplicates fonts in fontTable.xml and registers TH SarabunPSK with TH Sarabun New alias.
@@ -249,6 +334,10 @@ async function sanitizeDocxFonts(bufferOrPath, margins = null) {
             }
 
             if (fileName === 'word/document.xml') {
+                if (xml.includes('gdcctbl_')) {
+                    const padded = applyTableRowPadding(xml);
+                    if (padded !== xml) { xml = padded; modified = true; }
+                }
                 if (xml.includes('@PAGE_BREAK@') || xml.includes('@PAGE_BREAK') || xml.includes('@TOC@') || xml.includes('@TOC')) {
                     xml = xml
                         .replaceAll('@PAGE_BREAK@', '')

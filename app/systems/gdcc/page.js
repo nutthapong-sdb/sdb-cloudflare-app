@@ -7,7 +7,7 @@ import { getUserProfileAction } from '@/app/actions/authActions';
 import { loadTemplate, saveTemplate, loadStaticTemplate, saveStaticTemplate, loadMiddleTemplate, saveMiddleTemplate, listTemplates } from '@/app/utils/templateApi';
 import ManageTemplateModal from './ManageTemplateModal';
 import ImageSettingsModal from './ImageSettingsModal';
-import TableSettingsModal, { DEFAULT_TABLE_COLUMN_WIDTHS, resolveTableWidthCss } from './TableSettingsModal';
+import TableSettingsModal, { DEFAULT_TABLE_COLUMN_WIDTHS, resolveTableWidthCss, resolveTablePadding } from './TableSettingsModal';
 import PageMarginSettingsModal from './PageMarginSettingsModal';
 import AutoReportModal from './AutoReportModal';
 import DepartmentModal from './DepartmentModal';
@@ -117,6 +117,16 @@ const DEFAULT_TEMPLATE = `
 
 // Helper to generate HTML tables for lists
 const generateHtmlTable = (headers, rows, styles = {}) => {
+    // Optional per-table row padding (pt): { head:{top,bottom}, body:{top,bottom} }, null = untouched.
+    // The browser preview uses real CSS padding; export-docx reads the id below to rewrite Word cell margins.
+    const pad = styles.pad || null;
+    const padCss = (g) => {
+        const t = pad && pad[g] && pad[g].top !== null && pad[g].top !== undefined ? pad[g].top : null;
+        const bt = pad && pad[g] && pad[g].bottom !== null && pad[g].bottom !== undefined ? pad[g].bottom : null;
+        return (t !== null ? ` padding-top: ${t}pt;` : '') + (bt !== null ? ` padding-bottom: ${bt}pt;` : '');
+    };
+    const enc = (v) => (v === null || v === undefined ? 'x' : String(Math.round(v * 10)));
+    const padId = pad ? ` id="gdcctbl_h${enc(pad.head.top)}_${enc(pad.head.bottom)}_b${enc(pad.body.top)}_${enc(pad.body.bottom)}"` : '';
     const thStyle = "border: 1px solid black; padding: 6px 8px; background-color: #f3f4f6; font-weight: bold; font-family: 'TH SarabunPSK'; font-size: 16pt; word-break: break-all; overflow-wrap: anywhere;";
     const tdStyle = "border: 1px solid black; padding: 6px 8px; font-family: 'TH SarabunPSK'; font-size: 16pt; word-break: break-all; overflow-wrap: anywhere;";
 
@@ -125,13 +135,13 @@ const generateHtmlTable = (headers, rows, styles = {}) => {
     // width attribute but ignores a cm CSS width, and data-fixed-width stops export-docx from forcing 100%.
     const isPct = tableWidth.endsWith('%');
     const tableWidthAttr = isPct ? tableWidth : String(Math.round(parseFloat(tableWidth) / 2.54 * 96));
-    let html = `<table width="${tableWidthAttr}"${isPct ? '' : ' data-fixed-width="1"'} style="width: ${tableWidth}; border-collapse: collapse; border: 1px solid black; margin-top: 0; margin-bottom: 0; table-layout: fixed; ${styles.table || ''}">
+    let html = `<table${padId} width="${tableWidthAttr}"${isPct ? '' : ' data-fixed-width="1"'} style="width: ${tableWidth}; border-collapse: collapse; border: 1px solid black; margin-top: 0; margin-bottom: 0; table-layout: fixed; ${styles.table || ''}">
         <thead><tr>`;
 
     headers.forEach(h => {
         const widthAttr = h.width ? ` width="${h.width}"` : '';
         const widthStyle = h.width ? ` width: ${h.width};` : '';
-        html += `<th${widthAttr} style="${thStyle}${widthStyle} text-align: ${h.align || 'left'};">${h.label}</th>`;
+        html += `<th${widthAttr} style="${thStyle}${padCss('head')}${widthStyle} text-align: ${h.align || 'left'};">${h.label}</th>`;
     });
 
     html += `</tr></thead><tbody>`;
@@ -143,7 +153,7 @@ const generateHtmlTable = (headers, rows, styles = {}) => {
             const width = headers[idx]?.width;
             const widthAttr = width ? ` width="${width}"` : '';
             const widthStyle = width ? ` width: ${width};` : '';
-            html += `<td${widthAttr} style="${tdStyle}${widthStyle} text-align: ${align};">${cell}</td>`;
+            html += `<td${widthAttr} style="${tdStyle}${padCss('body')}${widthStyle} text-align: ${align};">${cell}</td>`;
         });
         html += `</tr>`;
     });
@@ -812,7 +822,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_URLS_LIST', 'col3', 20), align: 'right' }
         ],
         (safeData.topUrls || []).slice(0, 3).map((item, idx) => [idx + 1, item.path, formatCompactNumber(item.count)]),
-        { tableWidth: resolveTableWidthCss('@TOP_URLS_LIST') }
+        { tableWidth: resolveTableWidthCss('@TOP_URLS_LIST'), pad: resolveTablePadding('@TOP_URLS_LIST') }
     );
     html = html.replace(/@TOP_URLS_LIST(@)?/g, topUrlsHtml);
 
@@ -823,7 +833,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_IPS_LIST', 'col2', 30), align: 'right' }
         ],
         (safeData.topIps || []).slice(0, 3).map(item => [item.ip, formatCompactNumber(item.count)]),
-        { tableWidth: resolveTableWidthCss('@TOP_IPS_LIST') }
+        { tableWidth: resolveTableWidthCss('@TOP_IPS_LIST'), pad: resolveTablePadding('@TOP_IPS_LIST') }
     );
     html = html.replace(/@TOP_IPS_LIST(@)?/g, topIpsHtml);
 
@@ -834,7 +844,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_RULES_LIST', 'col2', 30), align: 'right' }
         ],
         (safeData.topRules || []).slice(0, 3).map(item => [item.rule, formatCompactNumber(item.count)]),
-        { tableWidth: resolveTableWidthCss('@TOP_RULES_LIST') }
+        { tableWidth: resolveTableWidthCss('@TOP_RULES_LIST'), pad: resolveTablePadding('@TOP_RULES_LIST') }
     );
     html = html.replace(/@TOP_RULES_LIST(@)?/g, topRulesHtml);
 
@@ -847,7 +857,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'ประเภท (Type)', width: getColWidth('@TOP_ATTACKERS_LIST', 'col4', 20) }
         ],
         (safeData.topAttackers || []).slice(0, 5).map(item => [item.ip, getCountryName(item.country), formatCompactNumber(item.count), item.type]),
-        { tableWidth: resolveTableWidthCss('@TOP_ATTACKERS_LIST') }
+        { tableWidth: resolveTableWidthCss('@TOP_ATTACKERS_LIST'), pad: resolveTablePadding('@TOP_ATTACKERS_LIST') }
     );
     html = html.replace(/@TOP_ATTACKERS_LIST(@)?/g, topAttackersHtml);
 
@@ -858,7 +868,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_SOURCES_LIST', 'col2', 30), align: 'right' }
         ],
         (safeData.topFirewallSources || []).slice(0, 5).map(item => [item.source, item.count.toLocaleString()]),
-        { tableWidth: resolveTableWidthCss('@TOP_SOURCES_LIST') }
+        { tableWidth: resolveTableWidthCss('@TOP_SOURCES_LIST'), pad: resolveTablePadding('@TOP_SOURCES_LIST') }
     );
     html = html.replace(/@TOP_SOURCES_LIST(@)?/g, topSourcesHtml);
 
