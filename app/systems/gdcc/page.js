@@ -126,7 +126,9 @@ const generateHtmlTable = (headers, rows, styles = {}) => {
         return (t !== null ? ` padding-top: ${t}pt;` : '') + (bt !== null ? ` padding-bottom: ${bt}pt;` : '');
     };
     const enc = (v) => (v === null || v === undefined ? 'x' : String(Math.round(v * 10)));
-    const padId = pad ? ` id="gdcctbl_h${enc(pad.head.top)}_${enc(pad.head.bottom)}_b${enc(pad.body.top)}_${enc(pad.body.bottom)}"` : '';
+    // The id must be unique per table in the document (LibreOffice drops duplicate bookmark names), so number it.
+    generateHtmlTable.seq = (generateHtmlTable.seq || 0) + 1;
+    const padId = pad ? ` id="gdcctbl_${generateHtmlTable.seq}_h${enc(pad.head.top)}_${enc(pad.head.bottom)}_b${enc(pad.body.top)}_${enc(pad.body.bottom)}"` : '';
     const thStyle = "border: 1px solid black; padding: 6px 8px; background-color: #f3f4f6; font-weight: bold; font-family: 'TH SarabunPSK'; font-size: 16pt; word-break: break-all; overflow-wrap: anywhere;";
     const tdStyle = "border: 1px solid black; padding: 6px 8px; font-family: 'TH SarabunPSK'; font-size: 16pt; word-break: break-all; overflow-wrap: anywhere;";
 

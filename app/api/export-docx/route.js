@@ -17,7 +17,7 @@ const convertAsync = promisify(libreoffice.convert);
 /**
  * GDCC per-table row padding (header row / body rows, top & bottom, in pt).
  * LibreOffice's HTML import ignores per-row padding, so the generator tags a table with an id
- * "gdcctbl_h<top>_<bottom>_b<top>_<bottom>" (tenths of a point, "x" = leave as is). LibreOffice turns that id
+ * "gdcctbl_<n>_h<top>_<bottom>_b<top>_<bottom>" (n = unique per table) (tenths of a point, "x" = leave as is). LibreOffice turns that id
  * into a bookmark right before the table; here we find it and rewrite the table's cell margins (w:tcMar) and
  * paragraph spacing. Word rows always grow to fit their text, so the row can never be shorter than the font.
  */
@@ -29,7 +29,7 @@ function applyTableRowPadding(xml) {
         const m = markerRe.exec(xml);
         if (!m) break;
         const name = 'gdcctbl_' + m[1];
-        const cfgMatch = /^h([\dx]+)_([\dx]+)_b([\dx]+)_([\dx]+)$/.exec(m[1]);
+        const cfgMatch = /^\d+_h([\dx]+)_([\dx]+)_b([\dx]+)_([\dx]+)$/.exec(m[1]);
         const markerPos = m.index;
 
         // Remove every bookmark carrying this name (LibreOffice emits it twice) and its end markers.
@@ -41,12 +41,15 @@ function applyTableRowPadding(xml) {
         for (const id of ids) xml = xml.replace(new RegExp('<w:bookmarkEnd\\b[^>]*w:id="' + id + '"[^>]*/>', 'g'), '');
 
         // Drop the marker's own (now empty) paragraph so the table does not gain a stray line.
+        // The table this marker belongs to is the first one that starts AFTER the marker (never an earlier table).
+        let searchFrom = markerPos;
         const pStart = Math.max(xml.lastIndexOf('<w:p>', markerPos), xml.lastIndexOf('<w:p ', markerPos));
         const pEnd = xml.indexOf('</w:p>', Math.max(0, markerPos - 1));
         if (pStart >= 0 && pEnd > pStart && pEnd - pStart < 2500) {
             const para = xml.slice(pStart, pEnd + 6);
             if (!/<w:t[\s>]|<w:drawing|<w:br\b|<w:tab\b|<w:pict|<w:tbl>/.test(para) && para.indexOf('<w:p', 5) === -1) {
                 xml = xml.slice(0, pStart) + xml.slice(pEnd + 6);
+                searchFrom = pStart;
             }
         }
 
@@ -58,7 +61,7 @@ function applyTableRowPadding(xml) {
         };
 
         // Locate the table that follows the marker (depth-aware).
-        const tblStart = xml.indexOf('<w:tbl>', Math.max(0, markerPos - 3000));
+        const tblStart = xml.indexOf('<w:tbl>', searchFrom);
         if (tblStart < 0) continue;
         let depth = 0, i = tblStart, tblEnd = -1;
         const tagRe = /<w:tbl>|<\/w:tbl>/g;
