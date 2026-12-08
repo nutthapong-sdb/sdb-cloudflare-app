@@ -121,8 +121,11 @@ const generateHtmlTable = (headers, rows, styles = {}) => {
     const tdStyle = "border: 1px solid black; padding: 6px 8px; font-family: 'TH SarabunPSK'; font-size: 16pt; word-break: break-all; overflow-wrap: anywhere;";
 
     const tableWidth = styles.tableWidth || '100%';
-    const tableWidthAttr = tableWidth.endsWith('%') ? tableWidth : '';
-    let html = `<table${tableWidthAttr ? ` width="${tableWidthAttr}"` : ''} style="width: ${tableWidth}; border-collapse: collapse; border: 1px solid black; margin-top: 0; margin-bottom: 0; table-layout: fixed; ${styles.table || ''}">
+    // Percent -> width attr as-is. cm -> pixel width attr (96dpi): LibreOffice (server-side docx export) honours the
+    // width attribute but ignores a cm CSS width, and data-fixed-width stops export-docx from forcing 100%.
+    const isPct = tableWidth.endsWith('%');
+    const tableWidthAttr = isPct ? tableWidth : String(Math.round(parseFloat(tableWidth) / 2.54 * 96));
+    let html = `<table width="${tableWidthAttr}"${isPct ? '' : ' data-fixed-width="1"'} style="width: ${tableWidth}; border-collapse: collapse; border: 1px solid black; margin-top: 0; margin-bottom: 0; table-layout: fixed; ${styles.table || ''}">
         <thead><tr>`;
 
     headers.forEach(h => {

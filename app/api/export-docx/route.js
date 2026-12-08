@@ -742,7 +742,9 @@ export async function POST(request) {
             }
 
             // Ensure all <table> tags have width="100%"
-            modifiedHtml = modifiedHtml.replace(/<table(?![^>]*width=["']?100%["']?)([^>]*)>/gi, '<table width="100%"$1>');
+            // Exception: tables carrying data-fixed-width (GDCC "custom table width" in cm, already converted to
+            // a pixel width attribute) keep their size; LibreOffice honours the width attribute over the CSS rule.
+            modifiedHtml = modifiedHtml.replace(/<table(?![^>]*(?:width=["']?100%["']?|data-fixed-width))([^>]*)>/gi, '<table width="100%"$1>');
 
             // Convert strong -> b and em -> i so LibreOffice generates direct run formatting (<w:b/> + <w:i/>)
             // instead of conflicting character styles (Strong vs Emphasis) which drops bold when combined with italic
