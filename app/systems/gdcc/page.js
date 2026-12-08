@@ -7,7 +7,7 @@ import { getUserProfileAction } from '@/app/actions/authActions';
 import { loadTemplate, saveTemplate, loadStaticTemplate, saveStaticTemplate, loadMiddleTemplate, saveMiddleTemplate, listTemplates } from '@/app/utils/templateApi';
 import ManageTemplateModal from './ManageTemplateModal';
 import ImageSettingsModal from './ImageSettingsModal';
-import TableSettingsModal, { DEFAULT_TABLE_COLUMN_WIDTHS } from './TableSettingsModal';
+import TableSettingsModal, { DEFAULT_TABLE_COLUMN_WIDTHS, resolveTableWidthCss } from './TableSettingsModal';
 import PageMarginSettingsModal from './PageMarginSettingsModal';
 import AutoReportModal from './AutoReportModal';
 import DepartmentModal from './DepartmentModal';
@@ -120,7 +120,9 @@ const generateHtmlTable = (headers, rows, styles = {}) => {
     const thStyle = "border: 1px solid black; padding: 6px 8px; background-color: #f3f4f6; font-weight: bold; font-family: 'TH SarabunPSK'; font-size: 16pt; word-break: break-all; overflow-wrap: anywhere;";
     const tdStyle = "border: 1px solid black; padding: 6px 8px; font-family: 'TH SarabunPSK'; font-size: 16pt; word-break: break-all; overflow-wrap: anywhere;";
 
-    let html = `<table width="100%" style="width: 100%; border-collapse: collapse; border: 1px solid black; margin-top: 0; margin-bottom: 0; table-layout: fixed; ${styles.table || ''}">
+    const tableWidth = styles.tableWidth || '100%';
+    const tableWidthAttr = tableWidth.endsWith('%') ? tableWidth : '';
+    let html = `<table${tableWidthAttr ? ` width="${tableWidthAttr}"` : ''} style="width: ${tableWidth}; border-collapse: collapse; border: 1px solid black; margin-top: 0; margin-bottom: 0; table-layout: fixed; ${styles.table || ''}">
         <thead><tr>`;
 
     headers.forEach(h => {
@@ -793,6 +795,9 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
         } catch (e) {}
     }
 
+    const tableWidthCss = resolveTableWidthCss();
+    const tableStyles = { tableWidth: tableWidthCss };
+
     const getColWidth = (tableKey, colId, defaultPct) => {
         const val = customTableWidths[tableKey]?.[colId];
         return (val !== undefined && val !== null && !isNaN(val) && val > 0) ? `${val}%` : `${defaultPct}%`;
@@ -805,7 +810,8 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'รายการ (URL)', width: getColWidth('@TOP_URLS_LIST', 'col2', 70) },
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_URLS_LIST', 'col3', 20), align: 'right' }
         ],
-        (safeData.topUrls || []).slice(0, 3).map((item, idx) => [idx + 1, item.path, formatCompactNumber(item.count)])
+        (safeData.topUrls || []).slice(0, 3).map((item, idx) => [idx + 1, item.path, formatCompactNumber(item.count)]),
+        tableStyles
     );
     html = html.replace(/@TOP_URLS_LIST(@)?/g, topUrlsHtml);
 
@@ -815,7 +821,8 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'Client IP', width: getColWidth('@TOP_IPS_LIST', 'col1', 70) },
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_IPS_LIST', 'col2', 30), align: 'right' }
         ],
-        (safeData.topIps || []).slice(0, 3).map(item => [item.ip, formatCompactNumber(item.count)])
+        (safeData.topIps || []).slice(0, 3).map(item => [item.ip, formatCompactNumber(item.count)]),
+        tableStyles
     );
     html = html.replace(/@TOP_IPS_LIST(@)?/g, topIpsHtml);
 
@@ -825,7 +832,8 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'Rule Name (ID)', width: getColWidth('@TOP_RULES_LIST', 'col1', 70) },
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_RULES_LIST', 'col2', 30), align: 'right' }
         ],
-        (safeData.topRules || []).slice(0, 3).map(item => [item.rule, formatCompactNumber(item.count)])
+        (safeData.topRules || []).slice(0, 3).map(item => [item.rule, formatCompactNumber(item.count)]),
+        tableStyles
     );
     html = html.replace(/@TOP_RULES_LIST(@)?/g, topRulesHtml);
 
@@ -837,7 +845,8 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_ATTACKERS_LIST', 'col3', 25), align: 'right' },
             { label: 'ประเภท (Type)', width: getColWidth('@TOP_ATTACKERS_LIST', 'col4', 20) }
         ],
-        (safeData.topAttackers || []).slice(0, 5).map(item => [item.ip, getCountryName(item.country), formatCompactNumber(item.count), item.type])
+        (safeData.topAttackers || []).slice(0, 5).map(item => [item.ip, getCountryName(item.country), formatCompactNumber(item.count), item.type]),
+        tableStyles
     );
     html = html.replace(/@TOP_ATTACKERS_LIST(@)?/g, topAttackersHtml);
 
@@ -847,7 +856,8 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'Type (Security Source)', width: getColWidth('@TOP_SOURCES_LIST', 'col1', 70) },
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_SOURCES_LIST', 'col2', 30), align: 'right' }
         ],
-        (safeData.topFirewallSources || []).slice(0, 5).map(item => [item.source, item.count.toLocaleString()])
+        (safeData.topFirewallSources || []).slice(0, 5).map(item => [item.source, item.count.toLocaleString()]),
+        tableStyles
     );
     html = html.replace(/@TOP_SOURCES_LIST(@)?/g, topSourcesHtml);
 

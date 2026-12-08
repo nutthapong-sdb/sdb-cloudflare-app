@@ -79,23 +79,61 @@ export const TABLE_CONFIGS = [
     }
 ];
 
-export default function TableSettingsModal({ isOpen, onClose, theme, storageKey = 'gdcc:table-column-widths' }) {
+export const PAGE_WIDTH_CM = 21; // A4 (matches @page Section1 size in the exported report)
+export const DEFAULT_TABLE_LAYOUT = { fullWidth: true, totalCm: '' };
+
+// Printable width = page width - left/right margins (this is what "full width" resolves to).
+export const getMaxTableWidthCm = (marginsKey = 'gdcc:page-margins') => {
+    let left = 2.54, right = 2.54;
+    if (typeof window !== 'undefined') {
+        try {
+            const m = JSON.parse(localStorage.getItem(marginsKey) || 'null');
+            if (m) {
+                const l = parseFloat(m.left), r = parseFloat(m.right);
+                if (!isNaN(l)) left = l;
+                if (!isNaN(r)) right = r;
+            }
+        } catch (e) {}
+    }
+    return Math.max(0, Math.round((PAGE_WIDTH_CM - left - right) * 100) / 100);
+};
+
+// CSS width for the whole table: '100%' when fullWidth, else custom cm clamped to the full-width size.
+export const resolveTableWidthCss = (layoutKey = 'gdcc:table-layout', marginsKey = 'gdcc:page-margins') => {
+    let layout = DEFAULT_TABLE_LAYOUT;
+    if (typeof window !== 'undefined') {
+        try {
+            const stored = localStorage.getItem(layoutKey);
+            if (stored) layout = { ...DEFAULT_TABLE_LAYOUT, ...JSON.parse(stored) };
+        } catch (e) {}
+    }
+    const cm = parseFloat(layout.totalCm);
+    if (layout.fullWidth !== false || isNaN(cm) || cm <= 0) return '100%';
+    return `${Math.min(cm, getMaxTableWidthCm(marginsKey))}cm`;
+};
+
+export default function TableSettingsModal({ isOpen, onClose, theme, storageKey = 'gdcc:table-column-widths', layoutKey = 'gdcc:table-layout', marginsKey = 'gdcc:page-margins' }) {
     const [widths, setWidths] = useState(DEFAULT_TABLE_COLUMN_WIDTHS);
+    const [layout, setLayout] = useState(DEFAULT_TABLE_LAYOUT);
+    const [maxCm, setMaxCm] = useState(() => getMaxTableWidthCm(marginsKey));
 
     useEffect(() => {
         if (!isOpen) return;
         if (typeof window !== 'undefined') {
+            setMaxCm(getMaxTableWidthCm(marginsKey));
             try {
                 const stored = localStorage.getItem(storageKey);
                 if (stored) {
                     const parsed = JSON.parse(stored);
                     setWidths({ ...DEFAULT_TABLE_COLUMN_WIDTHS, ...parsed });
                 }
+                const storedLayout = localStorage.getItem(layoutKey);
+                setLayout(storedLayout ? { ...DEFAULT_TABLE_LAYOUT, ...JSON.parse(storedLayout) } : DEFAULT_TABLE_LAYOUT);
             } catch (e) {
                 console.error('Failed to load table column widths:', e);
             }
         }
-    }, [isOpen, storageKey]);
+    }, [isOpen, storageKey, layoutKey, marginsKey]);
 
     const handleColumnChange = (tableKey, colId, val) => {
         const intVal = parseFloat(val);
@@ -144,9 +182,36 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
             }
         }
 
+        let finalLayout = { fullWidth: layout.fullWidth !== false, totalCm: '' };
+        if (!finalLayout.fullWidth) {
+            const cm = parseFloat(layout.totalCm);
+            if (isNaN(cm) || cm <= 0) {
+                Swal.fire({
+                    title: 'กรุณากรอกความกว้างตาราง',
+                    text: 'ระบุความกว้างตารางทั้งหมด (cm) ที่มากกว่า 0',
+                    icon: 'error',
+                    background: '#111827',
+                    color: '#fff'
+                });
+                return;
+            }
+            if (cm > maxCm + 0.0001) {
+                Swal.fire({
+                    title: 'ความกว้างเกินหน้ากระดาษ',
+                    text: `ความกว้างตารางต้องไม่เกิน ${maxCm} cm (ขนาดเมื่อขยายเต็มหน้ากระดาษ)`,
+                    icon: 'warning',
+                    background: '#111827',
+                    color: '#fff'
+                });
+                return;
+            }
+            finalLayout.totalCm = cm;
+        }
+
         if (typeof window !== 'undefined') {
             try {
                 localStorage.setItem(storageKey, JSON.stringify(finalWidths));
+                localStorage.setItem(layoutKey, JSON.stringify(finalLayout));
                 Swal.fire({
                     title: 'Saved!',
                     text: 'Table column settings saved successfully.',
@@ -164,6 +229,7 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
     };
 
     const handleReset = () => {
+        setLayout(DEFAULT_TABLE_LAYOUT);
         setWidths(DEFAULT_TABLE_COLUMN_WIDTHS);
     };
 
@@ -210,6 +276,49 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
 
                 {/* Body */}
                 <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                    {/* Whole-table width */}
+                    <div className={`p-4 border ${t.card || 'border-gray-800 bg-gray-900/50'} rounded-xl space-y-3`}>
+                        <div className="flex items-center justify-between gap-3">
+                            <div>
+                                <h3 className={`text-sm font-semibold ${t.text || 'text-gray-200'}`}>ขยายตารางเต็มหน้ากระดาษ</h3>
+                                <p className={`text-xs ${t.subText || 'text-gray-400'}`}>
+                                    เปิด = ตารางทุกอันกว้างเต็มหน้า ({maxCm} cm) · ปิด = กำหนดความกว้างตารางทั้งหมดเอง (ไม่เกิน {maxCm} cm)
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={layout.fullWidth !== false}
+                                onClick={() => setLayout(prev => ({ ...prev, fullWidth: !(prev.fullWidth !== false) }))}
+                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${layout.fullWidth !== false ? 'bg-blue-600' : 'bg-gray-600'}`}
+                            >
+                                <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${layout.fullWidth !== false ? 'translate-x-6' : 'translate-x-1'}`} />
+                            </button>
+                        </div>
+                        {layout.fullWidth === false && (
+                            <div className="flex items-center gap-2">
+                                <label className="text-xs text-gray-300">ความกว้างตารางทั้งหมด</label>
+                                <div className="relative flex items-center w-36">
+                                    <input
+                                        type="number"
+                                        value={layout.totalCm}
+                                        onChange={(e) => {
+                                            const v = parseFloat(e.target.value);
+                                            setLayout(prev => ({ ...prev, totalCm: isNaN(v) ? '' : Math.min(v, maxCm) }));
+                                        }}
+                                        className="w-full bg-gray-900 border border-gray-700 rounded px-2.5 py-1 text-xs text-white pr-9 focus:outline-none focus:border-blue-500"
+                                        placeholder={String(maxCm)}
+                                        min="0.1"
+                                        max={maxCm}
+                                        step="0.1"
+                                    />
+                                    <span className="absolute right-2 text-xs text-gray-500 font-medium">cm</span>
+                                </div>
+                                <span className="text-[11px] text-gray-500">สูงสุด {maxCm} cm</span>
+                            </div>
+                        )}
+                    </div>
+
                     {TABLE_CONFIGS.map((table) => {
                         const tableCols = widths[table.key] || DEFAULT_TABLE_COLUMN_WIDTHS[table.key];
                         const totalPct = table.columns.reduce((sum, col) => sum + (parseFloat(tableCols[col.id]) || 0), 0);
