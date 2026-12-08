@@ -798,8 +798,6 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
         } catch (e) {}
     }
 
-    const tableWidthCss = resolveTableWidthCss();
-    const tableStyles = { tableWidth: tableWidthCss };
 
     const getColWidth = (tableKey, colId, defaultPct) => {
         const val = customTableWidths[tableKey]?.[colId];
@@ -814,7 +812,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_URLS_LIST', 'col3', 20), align: 'right' }
         ],
         (safeData.topUrls || []).slice(0, 3).map((item, idx) => [idx + 1, item.path, formatCompactNumber(item.count)]),
-        tableStyles
+        { tableWidth: resolveTableWidthCss('@TOP_URLS_LIST') }
     );
     html = html.replace(/@TOP_URLS_LIST(@)?/g, topUrlsHtml);
 
@@ -825,7 +823,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_IPS_LIST', 'col2', 30), align: 'right' }
         ],
         (safeData.topIps || []).slice(0, 3).map(item => [item.ip, formatCompactNumber(item.count)]),
-        tableStyles
+        { tableWidth: resolveTableWidthCss('@TOP_IPS_LIST') }
     );
     html = html.replace(/@TOP_IPS_LIST(@)?/g, topIpsHtml);
 
@@ -836,7 +834,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_RULES_LIST', 'col2', 30), align: 'right' }
         ],
         (safeData.topRules || []).slice(0, 3).map(item => [item.rule, formatCompactNumber(item.count)]),
-        tableStyles
+        { tableWidth: resolveTableWidthCss('@TOP_RULES_LIST') }
     );
     html = html.replace(/@TOP_RULES_LIST(@)?/g, topRulesHtml);
 
@@ -849,7 +847,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'ประเภท (Type)', width: getColWidth('@TOP_ATTACKERS_LIST', 'col4', 20) }
         ],
         (safeData.topAttackers || []).slice(0, 5).map(item => [item.ip, getCountryName(item.country), formatCompactNumber(item.count), item.type]),
-        tableStyles
+        { tableWidth: resolveTableWidthCss('@TOP_ATTACKERS_LIST') }
     );
     html = html.replace(/@TOP_ATTACKERS_LIST(@)?/g, topAttackersHtml);
 
@@ -860,7 +858,7 @@ const processTemplate = (tmpl, safeData, now = new Date(), dashboardImage = null
             { label: 'จำนวน (Count)', width: getColWidth('@TOP_SOURCES_LIST', 'col2', 30), align: 'right' }
         ],
         (safeData.topFirewallSources || []).slice(0, 5).map(item => [item.source, item.count.toLocaleString()]),
-        tableStyles
+        { tableWidth: resolveTableWidthCss('@TOP_SOURCES_LIST') }
     );
     html = html.replace(/@TOP_SOURCES_LIST(@)?/g, topSourcesHtml);
 

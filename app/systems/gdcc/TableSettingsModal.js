@@ -82,6 +82,17 @@ export const TABLE_CONFIGS = [
 export const PAGE_WIDTH_CM = 21; // A4 (matches @page Section1 size in the exported report)
 export const DEFAULT_TABLE_LAYOUT = { fullWidth: true, totalCm: '' };
 
+// Layout is stored per table: { '@TOP_URLS_LIST': { fullWidth, totalCm }, ... }.
+// Older saves were a single { fullWidth, totalCm } for all tables: apply that to every table.
+export const normalizeTableLayouts = (stored) => {
+    const out = {};
+    const legacy = stored && typeof stored === 'object' && 'fullWidth' in stored ? stored : null;
+    for (const key of Object.keys(DEFAULT_TABLE_COLUMN_WIDTHS)) {
+        out[key] = { ...DEFAULT_TABLE_LAYOUT, ...(legacy || (stored && stored[key]) || {}) };
+    }
+    return out;
+};
+
 // Printable width = page width - left/right margins (this is what "full width" resolves to).
 export const getMaxTableWidthCm = (marginsKey = 'gdcc:page-margins') => {
     let left = 2.54, right = 2.54;
@@ -98,13 +109,13 @@ export const getMaxTableWidthCm = (marginsKey = 'gdcc:page-margins') => {
     return Math.max(0, Math.round((PAGE_WIDTH_CM - left - right) * 100) / 100);
 };
 
-// CSS width for the whole table: '100%' when fullWidth, else custom cm clamped to the full-width size.
-export const resolveTableWidthCss = (layoutKey = 'gdcc:table-layout', marginsKey = 'gdcc:page-margins') => {
+// CSS width for one table: '100%' when fullWidth, else custom cm clamped to the full-width size.
+export const resolveTableWidthCss = (tableKey, layoutKey = 'gdcc:table-layout', marginsKey = 'gdcc:page-margins') => {
     let layout = DEFAULT_TABLE_LAYOUT;
     if (typeof window !== 'undefined') {
         try {
             const stored = localStorage.getItem(layoutKey);
-            if (stored) layout = { ...DEFAULT_TABLE_LAYOUT, ...JSON.parse(stored) };
+            if (stored) layout = normalizeTableLayouts(JSON.parse(stored))[tableKey] || DEFAULT_TABLE_LAYOUT;
         } catch (e) {}
     }
     const cm = parseFloat(layout.totalCm);
@@ -114,7 +125,7 @@ export const resolveTableWidthCss = (layoutKey = 'gdcc:table-layout', marginsKey
 
 export default function TableSettingsModal({ isOpen, onClose, theme, storageKey = 'gdcc:table-column-widths', layoutKey = 'gdcc:table-layout', marginsKey = 'gdcc:page-margins' }) {
     const [widths, setWidths] = useState(DEFAULT_TABLE_COLUMN_WIDTHS);
-    const [layout, setLayout] = useState(DEFAULT_TABLE_LAYOUT);
+    const [layouts, setLayouts] = useState(() => normalizeTableLayouts(null));
     const [maxCm, setMaxCm] = useState(() => getMaxTableWidthCm(marginsKey));
 
     useEffect(() => {
@@ -128,7 +139,7 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
                     setWidths({ ...DEFAULT_TABLE_COLUMN_WIDTHS, ...parsed });
                 }
                 const storedLayout = localStorage.getItem(layoutKey);
-                setLayout(storedLayout ? { ...DEFAULT_TABLE_LAYOUT, ...JSON.parse(storedLayout) } : DEFAULT_TABLE_LAYOUT);
+                setLayouts(normalizeTableLayouts(storedLayout ? JSON.parse(storedLayout) : null));
             } catch (e) {
                 console.error('Failed to load table column widths:', e);
             }
@@ -144,6 +155,10 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
                 [colId]: isNaN(intVal) ? '' : intVal
             }
         }));
+    };
+
+    const updateLayout = (tableKey, patch) => {
+        setLayouts(prev => ({ ...prev, [tableKey]: { ...(prev[tableKey] || DEFAULT_TABLE_LAYOUT), ...patch } }));
     };
 
     const handleSave = () => {
@@ -182,13 +197,17 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
             }
         }
 
-        let finalLayout = { fullWidth: layout.fullWidth !== false, totalCm: '' };
-        if (!finalLayout.fullWidth) {
-            const cm = parseFloat(layout.totalCm);
+        const finalLayouts = {};
+        for (const config of TABLE_CONFIGS) {
+            const l = layouts[config.key] || DEFAULT_TABLE_LAYOUT;
+            const fullWidth = l.fullWidth !== false;
+            finalLayouts[config.key] = { fullWidth, totalCm: '' };
+            if (fullWidth) continue;
+            const cm = parseFloat(l.totalCm);
             if (isNaN(cm) || cm <= 0) {
                 Swal.fire({
                     title: 'กรุณากรอกความกว้างตาราง',
-                    text: 'ระบุความกว้างตารางทั้งหมด (cm) ที่มากกว่า 0',
+                    text: `ระบุความกว้างตารางทั้งหมด (cm) ที่มากกว่า 0 ให้ ${config.key}`,
                     icon: 'error',
                     background: '#111827',
                     color: '#fff'
@@ -198,20 +217,20 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
             if (cm > maxCm + 0.0001) {
                 Swal.fire({
                     title: 'ความกว้างเกินหน้ากระดาษ',
-                    text: `ความกว้างตารางต้องไม่เกิน ${maxCm} cm (ขนาดเมื่อขยายเต็มหน้ากระดาษ)`,
+                    text: `${config.key}: ความกว้างตารางต้องไม่เกิน ${maxCm} cm (ขนาดเมื่อขยายเต็มหน้ากระดาษ)`,
                     icon: 'warning',
                     background: '#111827',
                     color: '#fff'
                 });
                 return;
             }
-            finalLayout.totalCm = cm;
+            finalLayouts[config.key].totalCm = cm;
         }
 
         if (typeof window !== 'undefined') {
             try {
                 localStorage.setItem(storageKey, JSON.stringify(finalWidths));
-                localStorage.setItem(layoutKey, JSON.stringify(finalLayout));
+                localStorage.setItem(layoutKey, JSON.stringify(finalLayouts));
                 Swal.fire({
                     title: 'Saved!',
                     text: 'Table column settings saved successfully.',
@@ -229,7 +248,7 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
     };
 
     const handleReset = () => {
-        setLayout(DEFAULT_TABLE_LAYOUT);
+        setLayouts(normalizeTableLayouts(null));
         setWidths(DEFAULT_TABLE_COLUMN_WIDTHS);
     };
 
@@ -276,53 +295,11 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
 
                 {/* Body */}
                 <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                    {/* Whole-table width */}
-                    <div className={`p-4 border ${t.card || 'border-gray-800 bg-gray-900/50'} rounded-xl space-y-3`}>
-                        <div className="flex items-center justify-between gap-3">
-                            <div>
-                                <h3 className={`text-sm font-semibold ${t.text || 'text-gray-200'}`}>ขยายตารางเต็มหน้ากระดาษ</h3>
-                                <p className={`text-xs ${t.subText || 'text-gray-400'}`}>
-                                    เปิด = ตารางทุกอันกว้างเต็มหน้า ({maxCm} cm) · ปิด = กำหนดความกว้างตารางทั้งหมดเอง (ไม่เกิน {maxCm} cm)
-                                </p>
-                            </div>
-                            <button
-                                type="button"
-                                role="switch"
-                                aria-checked={layout.fullWidth !== false}
-                                onClick={() => setLayout(prev => ({ ...prev, fullWidth: !(prev.fullWidth !== false) }))}
-                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${layout.fullWidth !== false ? 'bg-blue-600' : 'bg-gray-600'}`}
-                            >
-                                <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${layout.fullWidth !== false ? 'translate-x-6' : 'translate-x-1'}`} />
-                            </button>
-                        </div>
-                        {layout.fullWidth === false && (
-                            <div className="flex items-center gap-2">
-                                <label className="text-xs text-gray-300">ความกว้างตารางทั้งหมด</label>
-                                <div className="relative flex items-center w-36">
-                                    <input
-                                        type="number"
-                                        value={layout.totalCm}
-                                        onChange={(e) => {
-                                            const v = parseFloat(e.target.value);
-                                            setLayout(prev => ({ ...prev, totalCm: isNaN(v) ? '' : Math.min(v, maxCm) }));
-                                        }}
-                                        className="w-full bg-gray-900 border border-gray-700 rounded px-2.5 py-1 text-xs text-white pr-9 focus:outline-none focus:border-blue-500"
-                                        placeholder={String(maxCm)}
-                                        min="0.1"
-                                        max={maxCm}
-                                        step="0.1"
-                                    />
-                                    <span className="absolute right-2 text-xs text-gray-500 font-medium">cm</span>
-                                </div>
-                                <span className="text-[11px] text-gray-500">สูงสุด {maxCm} cm</span>
-                            </div>
-                        )}
-                    </div>
-
                     {TABLE_CONFIGS.map((table) => {
                         const tableCols = widths[table.key] || DEFAULT_TABLE_COLUMN_WIDTHS[table.key];
                         const totalPct = table.columns.reduce((sum, col) => sum + (parseFloat(tableCols[col.id]) || 0), 0);
                         const is100 = Math.abs(totalPct - 100) < 0.1;
+                        const tLayout = layouts[table.key] || DEFAULT_TABLE_LAYOUT;
 
                         return (
                             <div key={table.key} className={`p-4 border ${t.card || 'border-gray-800 bg-gray-900/50'} rounded-xl space-y-3`}>
@@ -334,6 +311,43 @@ export default function TableSettingsModal({ isOpen, onClose, theme, storageKey 
                                     <div className={`text-xs px-2.5 py-1 rounded-full flex items-center gap-1 font-medium ${is100 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'}`}>
                                         {is100 ? <Check className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
                                         Total: {totalPct}%
+                                    </div>
+                                </div>
+
+                                {/* Whole-table width (this table only) */}
+                                <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-950/60 p-2.5 rounded-lg border border-gray-800/80">
+                                    <div>
+                                        <div className="text-xs font-medium text-gray-200">ขยายตารางเต็มหน้ากระดาษ</div>
+                                        <div className="text-[11px] text-gray-500">เปิด = เต็มหน้า ({maxCm} cm) · ปิด = กำหนดความกว้างทั้งตารางเอง (ไม่เกิน {maxCm} cm)</div>
+                                    </div>
+                                    <div className="flex items-center gap-3">
+                                        {tLayout.fullWidth === false && (
+                                            <div className="relative flex items-center w-28">
+                                                <input
+                                                    type="number"
+                                                    value={tLayout.totalCm}
+                                                    onChange={(e) => {
+                                                        const v = parseFloat(e.target.value);
+                                                        updateLayout(table.key, { totalCm: isNaN(v) ? '' : Math.min(v, maxCm) });
+                                                    }}
+                                                    className="w-full bg-gray-900 border border-gray-700 rounded px-2.5 py-1 text-xs text-white pr-9 focus:outline-none focus:border-blue-500"
+                                                    placeholder={String(maxCm)}
+                                                    min="0.1"
+                                                    max={maxCm}
+                                                    step="0.1"
+                                                />
+                                                <span className="absolute right-2 text-xs text-gray-500 font-medium">cm</span>
+                                            </div>
+                                        )}
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-checked={tLayout.fullWidth !== false}
+                                            onClick={() => updateLayout(table.key, { fullWidth: !(tLayout.fullWidth !== false) })}
+                                            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${tLayout.fullWidth !== false ? 'bg-blue-600' : 'bg-gray-600'}`}
+                                        >
+                                            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${tLayout.fullWidth !== false ? 'translate-x-6' : 'translate-x-1'}`} />
+                                        </button>
                                     </div>
                                 </div>
 
