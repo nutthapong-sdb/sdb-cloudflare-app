@@ -5222,7 +5222,7 @@ export default function GDCCPage() {
             }
 
 
-            // Separated export: build one .doc (HTML Word) per host and zip them.
+            // Separated export: build one .docx (via /api/export-docx; .doc only as a per-host fallback) per host and zip them.
             if (exportSeparated) {
                 if (!selectedHosts || selectedHosts.length === 0) {
                     throw new Error('Separated export requires at least one sub-domain.');
@@ -5452,8 +5452,8 @@ export default function GDCCPage() {
                         // This keeps: "Cover + Zone details" (domain template) + "Subdomain" (sub template).
                         const reportHtml = processTemplate(subReportTemplateContent, currentReportData, new Date(), imgData);
 
-                        // 4) Add .doc (HTML Word) to zip
-                        updateOverlay(host, i + 1, selectedHosts.length, baseProgress + 85, 'Packing .doc and adding to .zip...');
+                        // 4) Add .docx (converted by export-docx) to zip
+                        updateOverlay(host, i + 1, selectedHosts.length, baseProgress + 85, 'Converting to .docx and adding to .zip...');
 
                         const zoneSectionHtml = await getZoneSectionHtml(currentZoneId);
                         let combinedBody = `${zoneSectionHtml}<div style="page-break-after: always;"></div>${reportHtml}`;
@@ -5472,12 +5472,37 @@ export default function GDCCPage() {
                             combinedBody = convertDigitsToThaiTextNodes(combinedBody);
                         }
 
-                        const docHtml = cleanHeader + combinedBody + footer;
+                        let docHtml = cleanHeader + combinedBody + footer;
+                        // Same HTML clean-up as the combined export, so both go through export-docx identically.
+                        docHtml = docHtml.replace(/<(\/?)strong\b([^>]*)>/gi, '<$1b$2>');
+                        docHtml = docHtml.replace(/<(\/?)em\b([^>]*)>/gi, '<$1i$2>');
+                        docHtml = docHtml.replace(/font-size:\s*(\d+(?:\.\d+)?)px/gi, 'font-size: $1pt');
                         const safeHost = sanitizeFilePart(host);
                         const safeZone = sanitizeFilePart(activeZones.find(z => z.id === currentZoneId)?.name || 'zone');
-                        const fileName = `report_${safeZone}_${safeHost}_${batchStartDate}_${batchEndDate}.doc`;
+                        const baseName = `report_${safeZone}_${safeHost}_${batchStartDate}_${batchEndDate}`;
 
-                        zip.file(fileName, docHtml);
+                        // Convert through the same /api/export-docx pipeline as every other export (real .docx).
+                        // Only if the conversion fails do we fall back to the old HTML-based .doc for this host.
+                        let wroteDocx = false;
+                        try {
+                            let sepMargins = { top: 2.54, bottom: 2.54, left: 2.54, right: 2.54 };
+                            try {
+                                const stored = localStorage.getItem('gdcc:page-margins');
+                                if (stored) sepMargins = JSON.parse(stored);
+                            } catch (e) {}
+                            const fd = new FormData();
+                            fd.append('html', docHtml);
+                            fd.append('filename', `${baseName}.docx`);
+                            fd.append('title', 'Cloudflare Report');
+                            fd.append('margins', JSON.stringify(sepMargins));
+                            const res = await fetch('/api/export-docx', { method: 'POST', body: fd });
+                            if (!res.ok) throw new Error(`export-docx failed: HTTP ${res.status}`);
+                            zip.file(`${baseName}.docx`, await res.arrayBuffer());
+                            wroteDocx = true;
+                        } catch (docxErr) {
+                            console.warn(`DOCX conversion failed for ${host}, falling back to .doc:`, docxErr);
+                        }
+                        if (!wroteDocx) zip.file(`${baseName}.doc`, docHtml);
                         processedCount++;
                     } catch (hostError) {
                         console.error(`❌ Error processing ${host}:`, hostError);
