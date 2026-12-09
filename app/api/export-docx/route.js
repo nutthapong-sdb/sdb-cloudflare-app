@@ -9,6 +9,7 @@ import libreoffice from 'libreoffice-convert';
 import HTMLtoDOCX from 'html-to-docx';
 
 import JSZip from 'jszip';
+import { parsePageNumber } from '@/lib/gdcc-page-number';
 
 const execAsync = promisify(exec);
 const convertAsync = promisify(libreoffice.convert);
@@ -102,13 +103,88 @@ function applyTableRowPadding(xml) {
 }
 
 /**
+ * Adds a page-number header/footer (right aligned, PAGE field) to a docx archive.
+ * hideFirst => w:titlePg + an empty first-page header/footer: page 1 is counted but shows no number.
+ * Returns true when the archive was changed.
+ */
+async function applyPageNumber(zip, setting) {
+    const docFile = zip.file('word/document.xml');
+    if (!docFile) return false;
+    let xml = await docFile.async('string');
+    const isTop = setting.pos === 'top-right';
+    const kind = isTop ? 'header' : 'footer';
+    const tag = isTop ? 'w:hdr' : 'w:ftr';
+    const refTag = isTop ? 'w:headerReference' : 'w:footerReference';
+    const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+    const sz = Math.round(setting.size * 2);
+    const rPr = `<w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:eastAsia="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr>`;
+    const totalRuns = setting.format === 'of-total'
+        ? `<w:r>${rPr}<w:t xml:space="preserve">/</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr}<w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r><w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr}<w:t>1</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`
+        : '';
+    const numPart = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><${tag} ${ns}><w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="right"/></w:pPr><w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr}<w:t>1</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>${totalRuns}</w:p></${tag}>`;
+    const emptyPart = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><${tag} ${ns}><w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p></${tag}>`;
+    const defName = `${kind}_gdcc1.xml`;
+    const firstName = `${kind}_gdcc_first.xml`;
+    zip.file(`word/${defName}`, numPart);
+    if (setting.hideFirst) zip.file(`word/${firstName}`, emptyPart);
+
+    // relationships
+    const relsPath = 'word/_rels/document.xml.rels';
+    let rels = zip.file(relsPath) ? await zip.file(relsPath).async('string') : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+    const relType = `http://schemas.openxmlformats.org/officeDocument/2006/relationships/${kind}`;
+    const idDef = 'rIdGdccPn1', idFirst = 'rIdGdccPn2';
+    let add = `<Relationship Id="${idDef}" Type="${relType}" Target="${defName}"/>`;
+    if (setting.hideFirst) add += `<Relationship Id="${idFirst}" Type="${relType}" Target="${firstName}"/>`;
+    rels = rels.replace('</Relationships>', add + '</Relationships>');
+    zip.file(relsPath, rels);
+
+    // content types
+    let ct = await zip.file('[Content_Types].xml').async('string');
+    const ctType = `application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}+xml`;
+    let ctAdd = `<Override PartName="/word/${defName}" ContentType="${ctType}"/>`;
+    if (setting.hideFirst) ctAdd += `<Override PartName="/word/${firstName}" ContentType="${ctType}"/>`;
+    ct = ct.replace('</Types>', ctAdd + '</Types>');
+    zip.file('[Content_Types].xml', ct);
+
+    // First section only: later sections inherit it (and keep numbering across the whole document).
+    const sectRe = /<w:sectPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:sectPr>)/i;
+    const m = xml.match(sectRe);
+    if (!m) return false;
+    let sect = m[0];
+    if (/\/>$/.test(sect)) sect = sect.replace(/\/>$/, '></w:sectPr>');
+    // drop anything of the same kind already there and any title-page flag
+    sect = sect.replace(new RegExp(`<${refTag}\\b[^>]*/>`, 'gi'), '').replace(/<w:titlePg\b[^>]*\/>/gi, '');
+    let refs = `<${refTag} w:type="default" r:id="${idDef}"/>`;
+    if (setting.hideFirst) refs += `<${refTag} w:type="first" r:id="${idFirst}"/>`;
+    sect = sect.replace(/(<w:sectPr\b[^>]*>)/i, `$1${refs}`);
+    if (setting.hideFirst) {
+        // schema order: ... formProt, vAlign, noEndnote, titlePg, textDirection, bidi, rtlGutter, docGrid
+        if (/<w:(?:textDirection|bidi|rtlGutter|docGrid)\b/i.test(sect)) {
+            sect = sect.replace(/<w:(?:textDirection|bidi|rtlGutter|docGrid)\b/i, (x) => `<w:titlePg/>${x}`);
+        } else {
+            sect = sect.replace('</w:sectPr>', '<w:titlePg/></w:sectPr>');
+        }
+    }
+    // header/footer distance: keep the number inside the page, but never deeper than half of the page margin
+    sect = sect.replace(/<w:pgMar\b[^>]*\/>/i, (pg) => {
+        const g = (n) => { const mm = pg.match(new RegExp(`w:${n}="(-?\\d+)"`)); return mm ? parseInt(mm[1], 10) : 1440; };
+        const edge = Math.max(0, Math.min(709, Math.floor(g(isTop ? 'top' : 'bottom') / 2)));
+        const attr = isTop ? 'header' : 'footer';
+        return pg.includes(`w:${attr}=`) ? pg.replace(new RegExp(`w:${attr}="-?\\d+"`), `w:${attr}="${edge}"`) : pg.replace('/>', ` w:${attr}="${edge}"/>`);
+    });
+    xml = xml.replace(m[0], () => sect);
+    zip.file('word/document.xml', xml);
+    return true;
+}
+
+/**
  * Sanitizes all font references and XML compatibility inside the generated OpenXML (.docx) archive.
  * 1. Deduplicates fonts in fontTable.xml and registers TH SarabunPSK with TH Sarabun New alias.
  * 2. Normalizes settings.xml compatibilityMode for full MS Word (2013-365) compatibility.
  * 3. Replaces any multi-font or comma/semicolon-separated font names with 'TH SarabunPSK'.
  * 4. Ensures w:docDefaults in styles.xml uses TH SarabunPSK.
  */
-async function sanitizeDocxFonts(bufferOrPath, margins = null) {
+async function sanitizeDocxFonts(bufferOrPath, margins = null, pageNumber = null) {
     try {
         const data = Buffer.isBuffer(bufferOrPath) ? bufferOrPath : fsSync.readFileSync(bufferOrPath);
         const zip = await JSZip.loadAsync(data);
@@ -356,6 +432,10 @@ async function sanitizeDocxFonts(bufferOrPath, margins = null) {
             }
         }
 
+        if (pageNumber && pageNumber.enabled) {
+            try { await applyPageNumber(zip, pageNumber); } catch (pnErr) { console.warn('Page number injection failed:', pnErr?.message || pnErr); }
+        }
+
         return await zip.generateAsync({ type: 'nodebuffer' });
     } catch (zipErr) {
         console.warn('⚠️ Error during docx sanitization, returning original buffer:', zipErr.message);
@@ -533,6 +613,7 @@ export async function POST(request) {
         }
 
         html = typeof html === 'string' ? html : (html ? String(html) : '');
+        const pageNumber = parsePageNumber(html);
         filename = typeof filename === 'string' ? filename : String(filename);
 
         // Pre-process HTML content to convert local image URLs into base64 strings so they render in the downloaded Word file
@@ -925,7 +1006,7 @@ export async function POST(request) {
 
         // Sanitize all font references in the generated docx archive
         if (docxBuffer) {
-            docxBuffer = await sanitizeDocxFonts(docxBuffer, margins);
+            docxBuffer = await sanitizeDocxFonts(docxBuffer, margins, pageNumber);
         }
 
         console.log(`✅ API Conversion successful. Buffer length: ${docxBuffer.length}`);

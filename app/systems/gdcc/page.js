@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { auth } from '@/app/utils/auth';
 import { getUserProfileAction } from '@/app/actions/authActions';
 import { loadTemplate, saveTemplate, loadStaticTemplate, saveStaticTemplate, loadMiddleTemplate, saveMiddleTemplate, listTemplates } from '@/app/utils/templateApi';
+import { parsePageNumber, writePageNumber, PAGE_NUMBER_MIN_PT, PAGE_NUMBER_MAX_PT } from '@/lib/gdcc-page-number';
 import ManageTemplateModal from './ManageTemplateModal';
 import ImageSettingsModal from './ImageSettingsModal';
 import TableSettingsModal, { DEFAULT_TABLE_COLUMN_WIDTHS, resolveTableWidthCss, resolveTablePadding } from './TableSettingsModal';
@@ -1583,6 +1584,44 @@ const ReportModal = ({ isOpen, onClose, data, dashboardImage, template, onSaveTe
                                 )}
                                 {/* Editor Section - Left */}
                                 <div className="flex-1 flex flex-col min-w-0">
+                                    {(() => {
+                                        const pn = parsePageNumber(localTemplate);
+                                        const upd = (patch) => setLocalTemplate(writePageNumber(localTemplate, { ...pn, ...patch }));
+                                        return (
+                                            <div data-testid="page-number-settings" className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm text-gray-800">
+                                                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                                                    <input type="checkbox" data-pn="enabled" checked={pn.enabled} onChange={e => upd({ enabled: e.target.checked })} />
+                                                    เลขหน้า
+                                                </label>
+                                                <label className="flex items-center gap-1">
+                                                    ตำแหน่ง
+                                                    <select data-pn="pos" disabled={!pn.enabled} value={pn.pos} onChange={e => upd({ pos: e.target.value })} className="rounded border border-gray-300 bg-white px-1 py-0.5 disabled:opacity-50">
+                                                        <option value="top-right">ขวาบน (Header)</option>
+                                                        <option value="bottom-right">ขวาล่าง (Footer)</option>
+                                                    </select>
+                                                </label>
+                                                <label className="flex items-center gap-1">
+                                                    ขนาดฟอนต์
+                                                    <input type="number" data-pn="size" key={pn.size} disabled={!pn.enabled} min={PAGE_NUMBER_MIN_PT} max={PAGE_NUMBER_MAX_PT} step="1" defaultValue={pn.size}
+                                                        onBlur={e => { const v = parseFloat(e.target.value); const nv = Math.min(PAGE_NUMBER_MAX_PT, Math.max(PAGE_NUMBER_MIN_PT, isFinite(v) ? v : pn.size)); e.target.value = String(nv); upd({ size: nv }); }}
+                                                        className="w-16 rounded border border-gray-300 bg-white px-1 py-0.5 disabled:opacity-50" />
+                                                    pt
+                                                </label>
+                                                <label className="flex items-center gap-1">
+                                                    รูปแบบ
+                                                    <select data-pn="format" disabled={!pn.enabled} value={pn.format} onChange={e => upd({ format: e.target.value })} className="rounded border border-gray-300 bg-white px-1 py-0.5 disabled:opacity-50">
+                                                        <option value="number">ตัวเลข (2)</option>
+                                                        <option value="of-total">ตัวเลข/หน้าทั้งหมด (2/9)</option>
+                                                    </select>
+                                                </label>
+                                                <label className="flex items-center gap-2 cursor-pointer">
+                                                    <input type="checkbox" data-pn="hideFirst" disabled={!pn.enabled} checked={pn.hideFirst} onChange={e => upd({ hideFirst: e.target.checked })} />
+                                                    นับหน้าแรก แต่ไม่แสดงเลขหน้าแรก
+                                                </label>
+                                                <span className="basis-full text-xs text-gray-500">รายงานรวมเรียง Main → Middle → Sub เป็นเลขหน้าชุดเดียว ใช้ค่าจาก template แรกที่ตั้งไว้ (Middle ตามด้วย Sub นับเป็นชุดเดียวกัน)</span>
+                                            </div>
+                                        );
+                                    })()}
                                     <div className="flex-1 bg-white text-black rounded-lg overflow-hidden border border-gray-300">
                                         <Editor
                                             key="gdcc-template-editor"
