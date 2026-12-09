@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { auth } from '@/app/utils/auth';
 import { getUserProfileAction } from '@/app/actions/authActions';
 import { loadTemplate, saveTemplate, loadStaticTemplate, saveStaticTemplate, loadMiddleTemplate, saveMiddleTemplate, listTemplates } from '@/app/utils/templateApi';
-import { parsePageNumber, writePageNumber, PAGE_NUMBER_MIN_PT, PAGE_NUMBER_MAX_PT } from '@/lib/gdcc-page-number';
+import { parsePageNumber, writePageNumber, PAGE_NUMBER_MIN_PT, PAGE_NUMBER_MAX_PT, PAGE_NUMBER_MAX_TEXT, PAGE_NUMBER_VARIABLES } from '@/lib/gdcc-page-number';
 import ManageTemplateModal from './ManageTemplateModal';
 import ImageSettingsModal from './ImageSettingsModal';
 import TableSettingsModal, { DEFAULT_TABLE_COLUMN_WIDTHS, resolveTableWidthCss, resolveTablePadding } from './TableSettingsModal';
@@ -1607,13 +1607,28 @@ const ReportModal = ({ isOpen, onClose, data, dashboardImage, template, onSaveTe
                                                         className="w-16 rounded border border-gray-300 bg-white px-1 py-0.5 disabled:opacity-50" />
                                                     pt
                                                 </label>
-                                                <label className="flex items-center gap-1">
-                                                    รูปแบบ
-                                                    <select data-pn="format" disabled={!pn.enabled} value={pn.format} onChange={e => upd({ format: e.target.value })} className="rounded border border-gray-300 bg-white px-1 py-0.5 disabled:opacity-50">
-                                                        <option value="number">ตัวเลข (2)</option>
-                                                        <option value="of-total">ตัวเลข/หน้าทั้งหมด (2/9)</option>
-                                                    </select>
-                                                </label>
+                                                <div className="basis-full flex flex-wrap items-center gap-2">
+                                                    <span>ข้อความ</span>
+                                                    <input type="text" data-pn="text" disabled={!pn.enabled} value={pn.text} maxLength={PAGE_NUMBER_MAX_TEXT}
+                                                        onChange={e => upd({ text: e.target.value })}
+                                                        placeholder="เช่น หน้า @PAGE@ / @TOTAL@"
+                                                        className="w-72 rounded border border-gray-300 bg-white px-2 py-0.5 disabled:opacity-50" />
+                                                    {PAGE_NUMBER_VARIABLES.map(v => (
+                                                        <button key={v.name} type="button" data-pn-var={v.name} disabled={!pn.enabled}
+                                                            onMouseDown={e => e.preventDefault()}
+                                                            onClick={() => {
+                                                                const el = document.querySelector('[data-pn=text]');
+                                                                const pos = el && typeof el.selectionStart === 'number' ? el.selectionStart : pn.text.length;
+                                                                const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : pos;
+                                                                upd({ text: pn.text.slice(0, pos) + v.name + pn.text.slice(end) });
+                                                            }}
+                                                            className="rounded border border-blue-300 bg-blue-50 px-2 py-0.5 text-xs font-mono text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                                                            title={`แทรก ${v.label}`}>
+                                                            + {v.name} <span className="font-sans text-gray-500">({v.label})</span>
+                                                        </button>
+                                                    ))}
+                                                    <span className="text-xs text-gray-500">ตัวอย่าง: <b data-pn="preview" className="text-gray-800">{PAGE_NUMBER_VARIABLES.reduce((t, v) => t.split(v.name).join(v.sample), pn.text)}</b></span>
+                                                </div>
                                                 <label className="flex items-center gap-2 cursor-pointer">
                                                     <input type="checkbox" data-pn="hideFirst" disabled={!pn.enabled} checked={pn.hideFirst} onChange={e => upd({ hideFirst: e.target.checked })} />
                                                     นับหน้าแรก แต่ไม่แสดงเลขหน้าแรก

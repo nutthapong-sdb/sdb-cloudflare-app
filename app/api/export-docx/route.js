@@ -118,10 +118,15 @@ async function applyPageNumber(zip, setting) {
     const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
     const sz = Math.round(setting.size * 2);
     const rPr = `<w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:eastAsia="TH SarabunPSK" w:cs="TH SarabunPSK"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr>`;
-    const totalRuns = setting.format === 'of-total'
-        ? `<w:r>${rPr}<w:t xml:space="preserve">/</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr}<w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r><w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr}<w:t>1</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`
-        : '';
-    const numPart = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><${tag} ${ns}><w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="right"/></w:pPr><w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr}<w:t>1</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>${totalRuns}</w:p></${tag}>`;
+    // Custom text: literal text plus @PAGE@ / @TOTAL@ variables, each variable becomes a live Word field.
+    const fieldRuns = (code) => `<w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr}<w:instrText xml:space="preserve"> ${code} </w:instrText></w:r><w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr}<w:t>1</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`;
+    const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const runs = String(setting.text && setting.text.trim() ? setting.text : '@PAGE@').split(/(@PAGE@|@TOTAL@)/).filter((x) => x !== '').map((part) => {
+        if (part === '@PAGE@') return fieldRuns('PAGE');
+        if (part === '@TOTAL@') return fieldRuns('NUMPAGES');
+        return `<w:r>${rPr}<w:t xml:space="preserve">${esc(part)}</w:t></w:r>`;
+    }).join('');
+    const numPart = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><${tag} ${ns}><w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="right"/></w:pPr>${runs}</w:p></${tag}>`;
     const emptyPart = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><${tag} ${ns}><w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p></${tag}>`;
     const defName = `${kind}_gdcc1.xml`;
     const firstName = `${kind}_gdcc_first.xml`;
